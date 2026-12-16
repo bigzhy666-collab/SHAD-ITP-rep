@@ -8,8 +8,9 @@ let disposed=false
 const FIELDS=['outdoor_temperature','p_net_supply_temperature','p_net_return_temperature',
   'p_net_meter_heat_power','p_net_meter_flow','p_hc1_return_temperature','s_hc1_supply_temperature','s_hc1_supply_temperature_setpoint']
 
+const requests=new AbortController()
 async function getJson(url:string){
-  const r=await fetch(url);const b=await r.json().catch(()=>({}))
+  const r=await fetch(url,{signal:requests.signal});const b=await r.json().catch(()=>({}))
   if(!r.ok||b.error)throw new Error(b?.error?.message||String(r.status))
   return b.data
 }
@@ -19,10 +20,11 @@ async function feed(){
   const seg=localStorage.getItem('shad-local-segment')||'seg-1'
   const stations=(await getJson(`/api/stations?segmentId=${seg}&page=1&pageSize=500`)).items||[]
   const series:Record<string,{times:string[];values:Record<string,number[]>}>={}
-  for(const st of stations){
+  // Limit concurrent station reads and preserve station order for duplicate names.
+  async function loadStation(st:{id:string;name:string}){
     let ds:any
-    try{ds=((await getJson(`/api/datasets?stationId=${st.id}&page=1&pageSize=50`)).items||[]).find((d:any)=>d.status==='ready')}catch{continue}
-    if(!ds)continue
+    try{ds=((await getJson(`/api/datasets?stationId=${st.id}&page=1&pageSize=50`)).items||[]).find((d:any)=>d.status==='ready')}catch{return}
+    if(!ds)return
     const rows:any[]=[]
     for(let page=1;page<=4;page++){
       const r=await getJson(`/api/datasets/${ds.id}/samples?start=${encodeURIComponent(ds.start)}&end=${encodeURIComponent(ds.end)}&fields=${FIELDS.join(',')}&page=${page}&pageSize=500`)
@@ -30,10 +32,19 @@ async function feed(){
       rows.push(...items)
       if(items.length<500)break
     }
-    if(!rows.length)continue
+    if(!rows.length)return
     const values:Record<string,number[]>={}
     FIELDS.forEach(f=>{values[f]=rows.map(r=>typeof r.values?.[f]==='number'?r.values[f]:NaN)})
-    series[st.name]={times:rows.map(r=>r.timestamp),values}
+    return {name:st.name,data:{times:rows.map(r=>r.timestamp),values}}
+  }
+  for(let i=0;i<stations.length && !disposed;i+=4){
+    const results=await Promise.allSettled(stations.slice(i,i+4).map(loadStation))
+    if(disposed)return
+    for(const result of results){
+      if(result.status==='fulfilled' && result.value){
+        series[result.value.name]=result.value.data
+      }
+    }
   }
   if(api&&Object.keys(series).length){
     api.setSeries?.(series)
@@ -44,13 +55,15 @@ async function feed(){
 /* 播放条：24 秒走完 + 收起/展开 */
 const PB=24000
 let playing=false,raf=0,t0=0,from=0
-function pbEls(){
+function findControls(){
   return {
     btn:document.querySelector('.playbtn') as HTMLElement|null,
     range:document.querySelector('.pb-track input[type="range"]') as HTMLInputElement|null,
     time:document.querySelector('.pb-time') as HTMLElement|null,
   }
 }
+let controls:ReturnType<typeof findControls>|undefined
+function pbEls(){return controls??=findControls()}
 function pbTotal(){return Math.max(1,(api?.times?.length??1440)-1)}
 function pbSet(i:number){
   const v=Math.max(0,Math.min(pbTotal(),i))
@@ -74,17 +87,20 @@ function pbStop(){
   const {btn}=pbEls()
   if(btn){btn.setAttribute('aria-label','播放');btn.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5.2v13.6c0 .5.5.8.9.5l10.2-6.8a.6.6 0 0 0 0-1L8.9 4.7c-.4-.3-.9 0-.9.5z" fill="currentColor"></path></svg>'}
 }
+let lastFrame=-1
 function pbTick(ts:number){
   if(!playing)return
   if(!t0)t0=ts
   const k=Math.min(1,(ts-t0)/PB)
-  pbSet(Math.round(from+(pbTotal()-from)*k))
+  const frame=Math.round(from+(pbTotal()-from)*k)
+  if(frame!==lastFrame){pbSet(frame);lastFrame=frame}
   if(k>=1){pbStop();return}
   raf=requestAnimationFrame(pbTick)
 }
 function pbToggle(){
   if(playing){pbStop();return}
   const {btn,range}=pbEls()
+  lastFrame=-1
   playing=true
   from=range?Number(range.value):0
   if(from>=pbTotal())from=0
@@ -155,10 +171,10 @@ onMounted(async()=>{
   if(disposed)return
   api=mod.mountScene(sceneRoot.value,(i:number)=>{index.value=i})
   try{await feed()}catch{}
-  bindChrome()
+  if(!disposed)bindChrome()
 })
 
-onBeforeUnmount(()=>{disposed=true;pbStop();api?.dispose()})
+onBeforeUnmount(()=>{disposed=true;requests.abort();pbStop();api?.dispose()})
 </script>
 
 <template>
