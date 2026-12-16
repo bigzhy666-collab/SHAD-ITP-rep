@@ -1,37 +1,15 @@
+
 <script setup lang="ts">
-// scroll-reset：切页/切站后回到顶部
-if(!(window as any).__scrollReset){
-  (window as any).__scrollReset=true
-  const back=()=>window.scrollTo(0,0)
-  const push=history.pushState.bind(history)
-  history.pushState=function(this:History,data:any,unused:string,url?:string|URL|null){const r=push(data,unused,url);back();return r} as typeof history.pushState
-  window.addEventListener('popstate',back)
-}
+
 
 import {onMounted,onBeforeUnmount,ref} from 'vue'
 import HelpOverlay from './components/HelpOverlay.vue'
 const helpOpen=ref(false)
-const path=ref(location.pathname)
-
 let clockTimer:number|undefined
 let observer:MutationObserver|undefined
 
 function two(n:number){return String(n).padStart(2,'0')}
-function bindSpaNav(){
-  document.addEventListener('click',(e)=>{
-    const t=e.target as HTMLElement|null
-    const a=t?.closest('a[href^="/"]') as HTMLAnchorElement|null
-    if(!a)return
-    if(a.getAttribute('target')||e.metaKey||e.ctrlKey||e.shiftKey||e.button!==0)return
-    e.preventDefault()
-    const href=a.getAttribute('href')!
-    if(href===path.value)return
-    history.pushState({},'',href)
-    path.value=href
-    window.scrollTo(0,0)
-  },true)
-  window.addEventListener('popstate',()=>{path.value=location.pathname})
-}
+
 
 function bindHelp(){
   const btn=document.querySelector('.help-button') as HTMLElement|null
@@ -99,7 +77,6 @@ function widenHeader(){
 }
 
 onMounted(()=>{
-  bindSpaNav()
   bindHelp()
   syncChrome();tickClock();widenHeader()
   clockTimer=window.setInterval(tickClock,1000)
