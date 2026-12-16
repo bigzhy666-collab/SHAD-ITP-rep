@@ -4,9 +4,9 @@ import App from './App.vue'
 import './styles/v89.css'
 
 import Overview from './views/Overview.vue'
-import Networks from './views/Networks.vue'
-import Detections from './views/Detections.vue'
-import Diagnosis from './views/Diagnosis.vue'
+const Networks = () => import('./views/Networks.vue')
+const Detections = () => import('./views/Detections.vue')
+const Diagnosis = () => import('./views/Diagnosis.vue')
 
 const router = createRouter({
   history: createWebHistory(),
